@@ -1,5 +1,4 @@
 import { useMemo, useState } from "react";
-import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -12,6 +11,10 @@ import type { RoadmapItem, Status } from "./types";
 import { Timeline, Zoom } from "./Timeline";
 import { ItemModal } from "./ItemModal";
 import { cn } from "@/lib/utils";
+import { DndContext, DragEndEvent, closestCenter } from "@dnd-kit/core";
+import { arrayMove, SortableContext, rectSortingStrategy, useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { GripVertical } from "lucide-react";
 
 const statuses: Status[] = ["planned", "in-progress", "completed", "at-risk", "blocked"];
 
@@ -23,6 +26,10 @@ export default function RoadmapPage() {
   const [zoom, setZoom] = useState<Zoom>("month");
   const [modalItem, setModalItem] = useState<RoadmapItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+
+  // widgets ordering
+  type WidgetKey = "calendar" | "legend" | "teams" | "stats";
+  const [widgetOrder, setWidgetOrder] = useState<WidgetKey[]>(["calendar", "legend", "teams", "stats"]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -77,6 +84,14 @@ export default function RoadmapPage() {
     return { total, completed, inProgress };
   }, [items]);
 
+  const onDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIndex = widgetOrder.findIndex((w) => w === active.id);
+    const newIndex = widgetOrder.findIndex((w) => w === over.id);
+    setWidgetOrder((prev) => arrayMove(prev, oldIndex, newIndex));
+  };
+
   return (
     <div className="min-h-screen w-full bg-app">
       <header className="sticky top-0 z-10 border-b backdrop-blur supports-[backdrop-filter]:bg-background/60">
@@ -129,71 +144,76 @@ export default function RoadmapPage() {
         </div>
       </header>
 
-      <main className="container mx-auto grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-4 py-4 animate-enter">
-        {/* Sidebar */}
-        <aside className="space-y-4">
-          <Card className="shadow-soft">
-            <CardHeader>
-              <CardTitle className="text-sm">Mini Calendar</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <Calendar mode="single" selected={new Date()} className={cn("p-3 pointer-events-auto")}/>
-            </CardContent>
-          </Card>
+      {/* Timeline first */}
+      <section className="container mx-auto py-4 animate-enter">
+        <Timeline
+          items={filtered}
+          teams={teams}
+          zoom={zoom}
+          visibleTeams={visibleTeams}
+          onItemUpdate={onItemUpdate}
+          onItemClick={onItemClick}
+        />
+      </section>
 
-          <Card className="shadow-soft">
-            <CardHeader>
-              <CardTitle className="text-sm">Legend</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-2 text-sm">
-              <LegendItem colorClass="bg-primary" label="In Progress" />
-              <LegendItem colorClass="bg-secondary" label="Planned" />
-              <LegendItem colorClass="bg-[hsl(var(--success))]" label="Completed" />
-              <LegendItem colorClass="bg-[hsl(var(--warning))]" label="At Risk" />
-              <LegendItem colorClass="bg-destructive" label="Blocked" />
-            </CardContent>
-          </Card>
-
-          <Card className="shadow-soft">
-            <CardHeader>
-              <CardTitle className="text-sm">Teams</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-2">
-              {teams.map(t => (
-                <label key={t.id} className="flex items-center gap-2 text-sm">
-                  <Checkbox checked={visibleTeams.includes(t.name)} onCheckedChange={() => toggleTeam(t.name)} />
-                  <span className="h-2 w-2 rounded-sm" style={{ backgroundColor: t.color }} />
-                  {t.name}
-                </label>
+      {/* Reorderable widgets grid */}
+      <section className="container mx-auto pb-8">
+        <DndContext collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+          <SortableContext items={widgetOrder} strategy={rectSortingStrategy}>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+              {widgetOrder.map((key) => (
+                <SortableWidget key={key} id={key}>
+                  {key === "calendar" && (
+                    <Card className="shadow-soft">
+                      <WidgetHeader title="Mini Calendar" />
+                      <CardContent>
+                        <Calendar mode="single" selected={new Date()} className={cn("p-3 pointer-events-auto")} />
+                      </CardContent>
+                    </Card>
+                  )}
+                  {key === "legend" && (
+                    <Card className="shadow-soft">
+                      <WidgetHeader title="Legend" />
+                      <CardContent className="flex flex-col gap-2 text-sm">
+                        <LegendItem colorClass="bg-primary" label="In Progress" />
+                        <LegendItem colorClass="bg-secondary" label="Planned" />
+                        <LegendItem colorClass="bg-[hsl(var(--success))]" label="Completed" />
+                        <LegendItem colorClass="bg-[hsl(var(--warning))]" label="At Risk" />
+                        <LegendItem colorClass="bg-destructive" label="Blocked" />
+                      </CardContent>
+                    </Card>
+                  )}
+                  {key === "teams" && (
+                    <Card className="shadow-soft">
+                      <WidgetHeader title="Teams" />
+                      <CardContent className="space-y-2">
+                        {teams.map(t => (
+                          <label key={t.id} className="flex items-center gap-2 text-sm">
+                            <Checkbox checked={visibleTeams.includes(t.name)} onCheckedChange={() => toggleTeam(t.name)} />
+                            <span className="h-2 w-2 rounded-sm" style={{ backgroundColor: t.color }} />
+                            {t.name}
+                          </label>
+                        ))}
+                      </CardContent>
+                    </Card>
+                  )}
+                  {key === "stats" && (
+                    <Card className="shadow-soft">
+                      <WidgetHeader title="Quick Stats" />
+                      <CardContent className="text-sm">
+                        <div className="flex justify-between"><span>Total</span><span>{stats.total}</span></div>
+                        <Separator className="my-2" />
+                        <div className="flex justify-between"><span>Completed</span><span>{stats.completed}</span></div>
+                        <div className="flex justify-between"><span>In Progress</span><span>{stats.inProgress}</span></div>
+                      </CardContent>
+                    </Card>
+                  )}
+                </SortableWidget>
               ))}
-            </CardContent>
-          </Card>
-
-          <Card className="shadow-soft">
-            <CardHeader>
-              <CardTitle className="text-sm">Quick Stats</CardTitle>
-            </CardHeader>
-            <CardContent className="text-sm">
-              <div className="flex justify-between"><span>Total</span><span>{stats.total}</span></div>
-              <Separator className="my-2" />
-              <div className="flex justify-between"><span>Completed</span><span>{stats.completed}</span></div>
-              <div className="flex justify-between"><span>In Progress</span><span>{stats.inProgress}</span></div>
-            </CardContent>
-          </Card>
-        </aside>
-
-        {/* Timeline */}
-        <section className="min-w-0">
-          <Timeline
-            items={filtered}
-            teams={teams}
-            zoom={zoom}
-            visibleTeams={visibleTeams}
-            onItemUpdate={onItemUpdate}
-            onItemClick={onItemClick}
-          />
-        </section>
-      </main>
+            </div>
+          </SortableContext>
+        </DndContext>
+      </section>
 
       <ItemModal
         open={modalOpen}
@@ -201,6 +221,30 @@ export default function RoadmapPage() {
         item={modalItem}
         onSave={onItemUpdate}
       />
+    </div>
+  );
+}
+
+function WidgetHeader({ title }: { title: string }) {
+  return (
+    <CardHeader className="flex flex-row items-center justify-between py-3">
+      <CardTitle className="text-sm">{title}</CardTitle>
+      <GripVertical className="h-4 w-4 text-muted-foreground" aria-hidden />
+    </CardHeader>
+  );
+}
+
+function SortableWidget({ id, children }: { id: string; children: React.ReactNode }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+  const style: React.CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.85 : 1,
+  };
+
+  return (
+    <div ref={setNodeRef} style={style} {...attributes} {...listeners} className="cursor-grab">
+      {children}
     </div>
   );
 }
