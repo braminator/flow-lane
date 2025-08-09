@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import type { RoadmapItem, Team } from "./types";
 import { cn } from "@/lib/utils";
 
+
 export type Zoom = "month" | "quarter";
 
 interface TimelineProps {
@@ -15,13 +16,27 @@ interface TimelineProps {
   onItemClick: (item: RoadmapItem) => void;
 }
 
-const statusToColorCls: Record<string, string> = {
-  planned: "bg-secondary",
-  "in-progress": "bg-primary",
-  completed: "bg-[hsl(var(--success))]",
-  "at-risk": "bg-[hsl(var(--warning))]",
-  blocked: "bg-destructive",
-};
+// Helpers for readable text on colored bars
+function hexToRgb(hex: string) {
+  const clean = hex.replace('#', '');
+  const bigint = parseInt(clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean, 16);
+  return { r: (bigint >> 16) & 255, g: (bigint >> 8) & 255, b: bigint & 255 };
+}
+function relativeLuminance({ r, g, b }: { r: number; g: number; b: number }) {
+  const srgb = [r, g, b].map(v => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * srgb[0] + 0.7152 * srgb[1] + 0.0722 * srgb[2];
+}
+function getReadableTextColor(hex: string) {
+  try {
+    const L = relativeLuminance(hexToRgb(hex));
+    return L > 0.6 ? 'hsl(var(--foreground))' : '#ffffff';
+  } catch {
+    return '#ffffff';
+  }
+}
 
 const pxPerDayByZoom: Record<Zoom, number> = {
   month: 8,
@@ -135,6 +150,7 @@ function Swimlane({ team, items, pxPerDay, windowStart, windowEnd, onItemUpdate,
             <ItemBar
               key={item.id}
               item={item}
+              teamColor={team.color}
               left={left}
               width={width}
               laneHeight={height}
@@ -151,8 +167,9 @@ function Swimlane({ team, items, pxPerDay, windowStart, windowEnd, onItemUpdate,
   );
 }
 
-function ItemBar({ item, left, width, laneHeight, pxPerDay, windowStart, windowEnd, onItemUpdate, onItemClick }: {
+function ItemBar({ item, teamColor, left, width, laneHeight, pxPerDay, windowStart, windowEnd, onItemUpdate, onItemClick }: {
   item: RoadmapItem;
+  teamColor: string;
   left: number;
   width: number;
   laneHeight: number;
@@ -229,37 +246,40 @@ function ItemBar({ item, left, width, laneHeight, pxPerDay, windowStart, windowE
 
   const effectiveLeft = dragging || resizing ? draftLeft : left;
   const effectiveWidth = dragging || resizing ? draftWidth : width;
+  const textColor = getReadableTextColor(teamColor);
 
   const progressWidth = Math.max(0, Math.min(100, item.progress));
 
   return (
     <motion.div
       className={cn(
-        "absolute cursor-grab select-none rounded-md border text-xs shadow-card",
-        statusToColorCls[item.status]
+        "absolute cursor-grab select-none rounded-md border border-black/5 text-xs shadow-card"
       )}
-      style={{ left: effectiveLeft, top: laneHeight / 2 - 16, width: effectiveWidth, height: 32 }}
+      style={{
+        left: 0,
+        transform: `translateX(${effectiveLeft}px)`,
+        top: laneHeight / 2 - 16,
+        width: effectiveWidth,
+        height: 32,
+        backgroundColor: teamColor,
+        color: textColor,
+        willChange: "transform, width",
+      }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       layout
-      transition={{ type: "spring", stiffness: 350, damping: 30 }}
+      transition={{ type: "spring", stiffness: 180, damping: 24 }}
     >
       {/* content */}
-      <div className="flex h-full w-full items-center justify-between overflow-hidden">
-        <div className="flex items-center gap-2 px-2">
-          <span className="font-medium truncate">{item.title}</span>
-          <span className="hidden md:inline text-muted-foreground/80 truncate">• {item.team}</span>
-        </div>
-        <div className="px-2 text-muted-foreground/80 whitespace-nowrap hidden md:block">
-          {item.startDate} → {item.endDate}
-        </div>
+      <div className="flex h-full w-full items-center overflow-hidden">
+        <div className="px-2 font-medium truncate">{item.title}</div>
       </div>
       {/* progress fill */}
-      <div className="absolute inset-y-0 left-0 bg-foreground/10" style={{ width: `${progressWidth}%` }} />
+      <div className="absolute inset-y-0 left-0" style={{ width: `${progressWidth}%`, background: "rgba(255,255,255,0.2)" }} />
       {/* resize handles */}
-      <div data-handle onPointerDown={onResizeDown("left")} className="absolute left-0 top-0 h-full w-2 cursor-ew-resize bg-background/40" />
-      <div data-handle onPointerDown={onResizeDown("right")} className="absolute right-0 top-0 h-full w-2 cursor-ew-resize bg-background/40" />
+      <div data-handle onPointerDown={onResizeDown("left")} className="absolute left-0 top-0 h-full w-3 cursor-ew-resize" style={{ background: "rgba(255,255,255,0.35)" }} />
+      <div data-handle onPointerDown={onResizeDown("right")} className="absolute right-0 top-0 h-full w-3 cursor-ew-resize" style={{ background: "rgba(255,255,255,0.35)" }} />
     </motion.div>
   );
 }
